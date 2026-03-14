@@ -1,0 +1,61 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# 专为 OvR 单类解耦训练准备 (nc: 1)
+# 架构:
+# 1. 局部细节: 骨干网纯净，在 Neck 的 P3 和 P4 融合后使用 CBAM 提纯
+# 2. 全局拓扑: 在深层 SPPF 后植入 AIFI (Transformer 编码器) 增强长距离依赖
+
+# Parameters
+nc: 1  # 🚨 专供单类别模型使用
+scales:
+  m: [0.50, 1.00, 512]   # Medium scale
+
+# ==================== Backbone ====================
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]]        # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]]       # 1-P2/4
+  - [-1, 2, C3k2, [256, False, 0.25]] # 2
+  - [-1, 1, Conv, [256, 3, 2]]       # 3-P3/8
+  - [-1, 2, C3k2, [512, False, 0.25]] # 4 -> P3 原始特征 (🚫 无 CBAM)
+
+  - [-1, 1, Conv, [512, 3, 2]]       # 5-P4/16
+  - [-1, 2, C3k2, [512, True]]       # 6 -> P4 原始特征 (🚫 无 CBAM)
+
+  - [-1, 1, Conv, [1024, 3, 2]]      # 7-P5/32
+  - [-1, 2, C3k2, [1024, True]]      # 8
+  - [-1, 1, SPPF, [1024, 5]]         # 9
+
+  # 🌟 全局拓扑: 植入 Transformer 编码器 AIFI [通道数=1024, 多头注意力=8]
+  - [-1, 1, AIFI, [1024, 8]]         # 10 -> 具备全局视野的 Transformer 特征
+
+  - [-1, 2, C2PSA, [1024]]           # 11 -> P5 最终 Backbone 特征
+
+# ==================== Head ====================
+head:
+  # --- FPN 自顶向下 (Top-down) ---
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]  # 12
+  - [[-1, 6], 1, Concat, [1]]                    # 13 cat Backbone P4 (接第 6 层)
+  - [-1, 2, C3k2, [512, False]]                  # 14 P4 多尺度特征初步融合
+
+  # 🔥 CBAM 1: 在 Neck P4 融合后提纯特征
+  - [-1, 1, CBAM, [7]]                           # 15 -> Neck P4 增强特征
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]  # 16
+  - [[-1, 4], 1, Concat, [1]]                    # 17 cat Backbone P3 (接第 4 层)
+  - [-1, 2, C3k2, [256, False]]                  # 18 P3 多尺度特征初步融合
+
+  # 🔥 CBAM 2: 在 Neck P3 融合后提纯特征
+  - [-1, 1, CBAM, [7]]                           # 19 -> Neck P3 增强特征 (最终输出)
+
+  # --- PAN 自底向上 (Bottom-up) ---
+  - [-1, 1, Conv, [256, 3, 2]]                   # 20
+  - [[-1, 15], 1, Concat, [1]]                   # 21 cat Neck P4-CBAM (接第 15 层)
+  - [-1, 2, C3k2, [512, False]]                  # 22 P4 最终输出
+
+  - [-1, 1, Conv, [512, 3, 2]]                   # 23
+  - [[-1, 11], 1, Concat, [1]]                   # 24 cat Backbone P5 (接第 11 层的 Transformer+PSA 特征!)
+  - [-1, 2, C3k2, [1024, True]]                  # 25 P5 最终输出
+
+  # --- Segment Head ---
+  # 检测头输入更新为: P3(19), P4(22), P5(25)
+  - [[19, 22, 25], 1, Segment, [nc, 32, 256]]    # 26

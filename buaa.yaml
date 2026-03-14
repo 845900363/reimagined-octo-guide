@@ -1,0 +1,13 @@
+# buaa.yaml
+path: F:/py/BUAA_Project/dataset_optimized_v1
+train: images/train
+val: images/val
+
+# 类别信息
+nc: 5
+names:
+  0: Panel
+  1: Antenna
+  2: Instrument
+  3: Thruster
+  4: OpticPayload
